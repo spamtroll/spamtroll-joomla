@@ -280,35 +280,60 @@ final class Scanner
         return self::SOURCE_GENERIC;
     }
 
+    private const QUOTA_TABLE = '#__spamtroll_log';
+
+    private const QUOTA_SOURCE = 'quota';
+
+    private const QUOTA_STATUS_SKIPPED = 'skipped';
+
     /**
-     * Records a quota-exhausted scan in Joomla's params storage so the
-     * plugin admin form can show "X messages skipped because you hit
-     * your scan quota — upgrade your plan". Storage shape: a single
-     * #__extensions params entry mirroring the layout used by the
-     * other plugins (per-day count map pruned to 30 days plus the
-     * latest usage block from the API).
+     * Records one quota-exhausted scan as a single INSERT into the
+     * plugin's own `#__spamtroll_log` table (source `quota`, status
+     * `skipped`) so the plugin admin form can show "X messages skipped
+     * because you hit your daily quota — upgrade your plan".
+     *
+     * A lone INSERT is atomic: concurrent requests serialize inside the
+     * database, so increments are never lost and no lock is needed. The
+     * shared `#__extensions` params row is neither read nor written
+     * here, so a concurrent admin config save can neither wipe a quota
+     * increment nor be wiped by one. Old rows age out through the
+     * regular log-retention cleanup, which prunes by `created`
+     * regardless of status.
      */
     public static function recordQuotaSkipped(\Spamtroll\Sdk\Response\CheckSpamResponse $response): void
     {
-        $stored = self::loadQuotaLog();
-        $byDay = isset($stored['days']) && is_array($stored['days']) ? $stored['days'] : [];
-        $today = gmdate('Y-m-d');
-        $byDay[$today] = (isset($byDay[$today]) ? (int) $byDay[$today] : 0) + 1;
-
-        $cutoff = gmdate('Y-m-d', strtotime('-30 days'));
-        foreach (array_keys($byDay) as $day) {
-            if (!is_string($day) || $day < $cutoff) {
-                unset($byDay[$day]);
+        try {
+            $db = \Joomla\CMS\Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
+            $usage = method_exists($response, 'getQuotaUsage') ? $response->getQuotaUsage() : [];
+            $payload = json_encode(['at' => time(), 'usage' => is_array($usage) ? $usage : []]);
+            if (!is_string($payload)) {
+                $payload = '{"at":0,"usage":[]}';
             }
+
+            $columns = ['created', 'source', 'status', 'score', 'content_hash', 'ip', 'email', 'username', 'symbols'];
+            $values = [
+                $db->quote(gmdate('Y-m-d H:i:s')),
+                $db->quote(self::QUOTA_SOURCE),
+                $db->quote(self::QUOTA_STATUS_SKIPPED),
+                '0',
+                $db->quote(''),
+                $db->quote(''),
+                $db->quote(''),
+                $db->quote(''),
+                $db->quote($payload),
+            ];
+
+            $query = $db->getQuery(true)
+                ->insert($db->quoteName(self::QUOTA_TABLE))
+                ->columns(array_map(static function (string $column) use ($db): string {
+                    return $db->quoteName($column);
+                }, $columns))
+                ->values(implode(',', $values));
+
+            $db->setQuery($query)->execute();
+        } catch (Throwable $e) {
+            // Never let logging break the scan path.
         }
-
-        $usage = method_exists($response, 'getQuotaUsage') ? $response->getQuotaUsage() : [];
-
-        self::saveQuotaLog([
-            'days' => $byDay,
-            'last_at' => time(),
-            'last_usage' => is_array($usage) ? $usage : [],
-        ]);
     }
 
     /**
@@ -320,75 +345,81 @@ final class Scanner
      */
     public static function getQuotaSkippedStats(int $days = 7): array
     {
-        $stored = self::loadQuotaLog();
-        $byDay = isset($stored['days']) && is_array($stored['days']) ? $stored['days'] : [];
-        $cutoff = gmdate('Y-m-d', strtotime('-' . max(1, $days) . ' days'));
-        $window = [];
-        $total = 0;
-        foreach ($byDay as $day => $count) {
-            if (!is_string($day) || !is_int($count) || $day < $cutoff) {
+        try {
+            $db = \Joomla\CMS\Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
+            $cutoff = gmdate('Y-m-d H:i:s', time() - max(1, $days) * 86400);
+            $query = $db->getQuery(true)
+                ->select([$db->quoteName('created'), $db->quoteName('symbols')])
+                ->from($db->quoteName(self::QUOTA_TABLE))
+                ->where($db->quoteName('status') . ' = ' . $db->quote(self::QUOTA_STATUS_SKIPPED))
+                ->where($db->quoteName('created') . ' >= ' . $db->quote($cutoff))
+                ->order($db->quoteName('created') . ' ASC, ' . $db->quoteName('id') . ' ASC');
+            $rows = $db->setQuery($query)->loadAssocList();
+        } catch (Throwable $e) {
+            return self::emptyQuotaStats();
+        }
+
+        if (!is_array($rows)) {
+            return self::emptyQuotaStats();
+        }
+
+        /** @var array<string, int> $byDay */
+        $byDay = [];
+        $lastAt = 0;
+        /** @var array<string, mixed> $lastUsage */
+        $lastUsage = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
                 continue;
             }
-            $window[$day] = $count;
-            $total += $count;
+            $created = isset($row['created']) && is_string($row['created']) ? $row['created'] : '';
+            if ($created === '') {
+                continue;
+            }
+            $day = substr($created, 0, 10);
+            $byDay[$day] = ($byDay[$day] ?? 0) + 1;
+
+            // Rows are read oldest-first, so the newest row carrying a
+            // usage block wins (a `>=` keeps the later row on same-second
+            // ties). Rows without a usage block still count toward the
+            // totals but never clear the last-known usage.
+            $symbols = isset($row['symbols']) && is_string($row['symbols']) ? json_decode($row['symbols'], true) : null;
+            if (!is_array($symbols)) {
+                continue;
+            }
+            $usage = $symbols['usage'] ?? [];
+            if (!is_array($usage) || $usage === []) {
+                continue;
+            }
+            $at = isset($symbols['at']) && is_int($symbols['at']) ? $symbols['at'] : 0;
+            if ($at >= $lastAt) {
+                $lastAt = $at;
+                $lastUsage = $usage;
+            }
         }
+
         $today = gmdate('Y-m-d');
+
         return [
-            'total' => $total,
-            'today' => isset($byDay[$today]) && is_int($byDay[$today]) ? $byDay[$today] : 0,
-            'days' => $window,
-            'last_usage' => isset($stored['last_usage']) && is_array($stored['last_usage']) ? $stored['last_usage'] : [],
-            'last_at' => isset($stored['last_at']) && is_int($stored['last_at']) ? $stored['last_at'] : 0,
+            'total' => (int) array_sum($byDay),
+            'today' => $byDay[$today] ?? 0,
+            'days' => $byDay,
+            'last_usage' => $lastUsage,
+            'last_at' => $lastAt,
         ];
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array{total: int, today: int, days: array<string,int>, last_usage: array<string,mixed>, last_at: int}
      */
-    private static function loadQuotaLog(): array
+    private static function emptyQuotaStats(): array
     {
-        try {
-            $db = \Joomla\CMS\Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
-            $query = $db->getQuery(true)
-                ->select($db->quoteName('params'))
-                ->from($db->quoteName('#__extensions'))
-                ->where($db->quoteName('element') . ' = ' . $db->quote('spamtroll'))
-                ->where($db->quoteName('folder') . ' = ' . $db->quote('system'));
-            $params = (array) (json_decode((string) $db->setQuery($query)->loadResult(), true) ?? []);
-            $log = $params['quota_skipped_log'] ?? '';
-            $decoded = is_string($log) ? json_decode($log, true) : null;
-            return is_array($decoded) ? $decoded : [];
-        } catch (Throwable $e) {
-            return [];
-        }
-    }
-
-    /**
-     * @param array<string, mixed> $log
-     */
-    private static function saveQuotaLog(array $log): void
-    {
-        try {
-            $db = \Joomla\CMS\Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
-            $select = $db->getQuery(true)
-                ->select($db->quoteName(['extension_id', 'params']))
-                ->from($db->quoteName('#__extensions'))
-                ->where($db->quoteName('element') . ' = ' . $db->quote('spamtroll'))
-                ->where($db->quoteName('folder') . ' = ' . $db->quote('system'));
-            $row = $db->setQuery($select)->loadObject();
-            if (!$row) {
-                return;
-            }
-            $params = (array) (json_decode((string) $row->params, true) ?? []);
-            $params['quota_skipped_log'] = json_encode($log);
-
-            $update = $db->getQuery(true)
-                ->update($db->quoteName('#__extensions'))
-                ->set($db->quoteName('params') . ' = ' . $db->quote(json_encode($params)))
-                ->where($db->quoteName('extension_id') . ' = ' . (int) $row->extension_id);
-            $db->setQuery($update)->execute();
-        } catch (Throwable $e) {
-            // Never let logging break the scan path.
-        }
+        return [
+            'total' => 0,
+            'today' => 0,
+            'days' => [],
+            'last_usage' => [],
+            'last_at' => 0,
+        ];
     }
 }

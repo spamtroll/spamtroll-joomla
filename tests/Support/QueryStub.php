@@ -25,11 +25,69 @@ final class QueryStub
     /** @var array<int, string> */
     private array $where = [];
 
+    private string $order = '';
+
     public function insert(string $table): self
     {
         $this->verb = 'INSERT';
         $this->table = $table;
         return $this;
+    }
+
+    /**
+     * @param array<int, string>|string $columns
+     */
+    public function select(array|string $columns): self
+    {
+        $this->verb = 'SELECT';
+        $this->columns = is_array($columns) ? array_values($columns) : [$columns];
+        return $this;
+    }
+
+    public function from(string $table): self
+    {
+        $this->table = $table;
+        return $this;
+    }
+
+    public function order(string $ordering): self
+    {
+        $this->order = $ordering;
+        return $this;
+    }
+
+    public function getVerb(): string
+    {
+        return $this->verb;
+    }
+
+    public function getTable(): string
+    {
+        return $this->table;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function getColumns(): array
+    {
+        return $this->columns;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function getValues(): array
+    {
+        return $this->values;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function getWhere(): array
+    {
+        return $this->where;
     }
 
     public function delete(string $table): self
@@ -73,6 +131,16 @@ final class QueryStub
         if ($this->verb === 'DELETE') {
             $clause = $this->where === [] ? '' : ' WHERE ' . implode(' AND ', $this->where);
             return sprintf('DELETE FROM %s%s', $this->table, $clause);
+        }
+        if ($this->verb === 'SELECT') {
+            $sql = sprintf('SELECT %s FROM %s', implode(',', $this->columns), $this->table);
+            if ($this->where !== []) {
+                $sql .= ' WHERE ' . implode(' AND ', $this->where);
+            }
+            if ($this->order !== '') {
+                $sql .= ' ORDER BY ' . $this->order;
+            }
+            return $sql;
         }
         return '';
     }
