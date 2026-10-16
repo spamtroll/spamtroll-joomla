@@ -19,8 +19,6 @@
     -->
     <php_minimum>8.2</php_minimum>
 
-    <fieldsets addfieldprefix="Joomla\Plugin\System\Spamtroll\Field" />
-
     <!--
         `vendor` carries the Spamtroll PHP SDK, which services/provider.php
         autoloads. Without it JoomlaHttpClient cannot even be class-loaded
