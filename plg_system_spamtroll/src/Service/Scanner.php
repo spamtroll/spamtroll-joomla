@@ -25,12 +25,28 @@ final class Scanner
     public const SOURCE_COMMENT = CheckSpamRequest::SOURCE_COMMENT;
     public const SOURCE_GENERIC = CheckSpamRequest::SOURCE_GENERIC;
 
+    /**
+     * Consecutive failed scans before the circuit opens and the synchronous
+     * path stops paying for an outage it already knows about. A single
+     * timeout is ordinary internet weather; three in a row is an outage.
+     */
+    private const CIRCUIT_FAILURE_THRESHOLD = 3;
+
+    /**
+     * How long an open circuit short-circuits scans, in seconds.
+     */
+    private const CIRCUIT_COOLDOWN_SECONDS = 300;
+
     private ClientFactory $clientFactory;
 
     private Logger $logger;
 
     /** @var array<string, mixed> */
     private array $config;
+
+    private int $consecutiveFailures = 0;
+
+    private ?int $circuitOpenUntil = null;
 
     /**
      * @param array<string, mixed> $config
@@ -89,6 +105,16 @@ final class Scanner
         $apiUrl = (string) ($this->config['api_url'] ?? '');
         $timeout = (int) ($this->config['timeout'] ?? 5);
 
+        // A short circuit costs nothing and saves the visitor the full
+        // budget. While the backend is down every request gets the same
+        // fail-open answer, so repeating the round trip only slows the
+        // submission down. Process-local: it bounds repeated failure cost
+        // within this request/worker, not across requests.
+        if ($this->isCircuitOpen()) {
+            Log::add('Circuit open — scan skipped, allowing content through', Log::WARNING, 'spamtroll');
+            return Decision::allow();
+        }
+
         try {
             $client = $this->clientFactory->create($apiKey, $apiUrl, $timeout);
             $request = new CheckSpamRequest(
@@ -99,6 +125,10 @@ final class Scanner
                 $email !== null && $email !== '' ? $email : null,
             );
             $response = $client->checkSpam($request);
+
+            // The backend answered — whatever the verdict, this was not a
+            // transport failure.
+            $this->recordSuccess();
 
             // Quota exhausted — record locally for the admin panel and
             // let the message through. The user's plan ran out, the
@@ -122,24 +152,84 @@ final class Scanner
             $status = $this->determineStatus($score);
             $symbols = $response->getSymbols();
 
+            $decision = new Decision($action, $status, $score, $symbols);
+        } catch (SpamtrollException $e) {
+            $this->recordFailure();
+            Log::add('SDK exception during scan: ' . $e->getMessage(), Log::WARNING, 'spamtroll');
+            return Decision::allow();
+        } catch (Throwable $e) {
+            $this->recordFailure();
+            Log::add('Unexpected error during scan: ' . $e->getMessage(), Log::WARNING, 'spamtroll');
+            return Decision::allow();
+        }
+
+        // Outside the verdict try on purpose: audit logging must never be
+        // able to flip a BLOCK into an allow. Logger::record() already
+        // swallows internally; safeLog() makes the guarantee structural so
+        // a future logger cannot turn bookkeeping into a lost veto.
+        $this->safeLog(
+            $source,
+            $decision->status,
+            $decision->score,
+            hash('sha256', $content),
+            $ip,
+            $email,
+            $username,
+            $decision->symbols,
+        );
+
+        return $decision;
+    }
+
+    /**
+     * Writes one audit row, never letting a storage failure reach the
+     * caller or disturb the verdict computed above.
+     *
+     * @param array<int, string> $symbols
+     */
+    private function safeLog(
+        string $source,
+        string $status,
+        float $score,
+        string $contentHash,
+        ?string $ip,
+        ?string $email,
+        ?string $username,
+        array $symbols,
+    ): void {
+        try {
             $this->logger->record(
                 $source,
                 $status,
                 $score,
-                hash('sha256', $content),
+                $contentHash,
                 $ip,
                 $email,
                 $username,
                 $symbols,
             );
-
-            return new Decision($action, $status, $score, $symbols);
-        } catch (SpamtrollException $e) {
-            Log::add('SDK exception during scan: ' . $e->getMessage(), Log::WARNING, 'spamtroll');
-            return Decision::allow();
         } catch (Throwable $e) {
-            Log::add('Unexpected error during scan: ' . $e->getMessage(), Log::WARNING, 'spamtroll');
-            return Decision::allow();
+            Log::add('Failed to record scan log entry: ' . $e->getMessage(), Log::WARNING, 'spamtroll');
+        }
+    }
+
+    private function isCircuitOpen(): bool
+    {
+        return $this->circuitOpenUntil !== null && $this->circuitOpenUntil > time();
+    }
+
+    private function recordSuccess(): void
+    {
+        $this->consecutiveFailures = 0;
+        $this->circuitOpenUntil = null;
+    }
+
+    private function recordFailure(): void
+    {
+        $this->consecutiveFailures++;
+
+        if ($this->consecutiveFailures >= self::CIRCUIT_FAILURE_THRESHOLD) {
+            $this->circuitOpenUntil = time() + self::CIRCUIT_COOLDOWN_SECONDS;
         }
     }
 

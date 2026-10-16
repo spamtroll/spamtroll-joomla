@@ -315,10 +315,40 @@ final class PluginDispatchTest extends TestCase
         return $app;
     }
 
+    /**
+     * A moderated verdict warns the user but must NOT veto the save: the
+     * content stays published (held for review is a display concern, not a
+     * save veto).
+     */
+    public function testModeratedVerdictWarnsButDoesNotVeto(): void
+    {
+        $dispatcher = $this->dispatcherWith($this->moderateScanner());
+
+        $event = new UserBeforeSaveEvent('onUserBeforeSave', [
+            'subject' => [],
+            'isNew' => true,
+            'data' => ['username' => 'borderline', 'email' => 'borderline@example.com'],
+        ]);
+
+        $dispatcher->dispatch('onUserBeforeSave', $event);
+
+        self::assertNull($event->getArgument('result'), 'a moderated verdict must let the save proceed');
+        self::assertNotSame([], $this->app()->messagesOfType('warning'));
+        self::assertSame([], $this->app()->messagesOfType('error'));
+    }
+
     private function spamScanner(): Scanner
     {
         return $this->scannerFor(
             new StubHttpClient([$this->scanResponse('blocked', 30.0)]),
+            $this->blockingConfig()
+        );
+    }
+
+    private function moderateScanner(): Scanner
+    {
+        return $this->scannerFor(
+            new StubHttpClient([$this->scanResponse('suspicious', 15.0)]),
             $this->blockingConfig()
         );
     }

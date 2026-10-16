@@ -281,21 +281,96 @@ final class Spamtroll extends CMSPlugin implements SubscriberInterface
         }
     }
 
+    /**
+     * The visitor's IP address, or null when there isn't a usable one.
+     *
+     * `REMOTE_ADDR` is the proxy's address behind a load balancer, reverse
+     * proxy or CDN — so every scan on such a site would report the same IP,
+     * and the backend's IP-based checks would score the proxy instead of the
+     * spammer. Forwarded headers are therefore honoured, but only when the
+     * operator has said the site actually sits behind a trusted proxy: anyone
+     * can send those headers, so reading them unconditionally would let a
+     * spammer pick their own IP. Trust is Joomla's own Global Configuration
+     * flag (Server → Behind Load Balancer, `behind_loadbalancer` in
+     * configuration.php); anything else falls back to `REMOTE_ADDR`.
+     */
     private function getClientIp(): ?string
+    {
+        $remoteAddr = $this->cleanIp($this->serverVar('REMOTE_ADDR'));
+
+        if ($this->isBehindTrustedProxy()) {
+            // Most specific first: single-IP headers, then the chain, whose
+            // client entry is the first one.
+            foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR'] as $header) {
+                $candidate = $this->serverVar($header);
+
+                if ($candidate === '') {
+                    continue;
+                }
+
+                $first = trim(explode(',', $candidate)[0]);
+                $ip = $this->cleanIp($first);
+
+                if ($ip !== null) {
+                    return $ip;
+                }
+            }
+        }
+
+        return $remoteAddr;
+    }
+
+    private function isBehindTrustedProxy(): bool
     {
         try {
             $app = Factory::getApplication();
-            $input = method_exists($app, 'getInput') ? $app->getInput() : ($app->input ?? null);
-            if ($input !== null && isset($input->server) && method_exists($input->server, 'getString')) {
-                $ip = $input->server->getString('REMOTE_ADDR', '');
-                return $ip !== '' ? $ip : null;
+
+            if (is_object($app) && method_exists($app, 'get')) {
+                $value = $app->get('behind_loadbalancer', 0);
+
+                return $value === true || $value === 1 || $value === '1';
             }
         } catch (Throwable $e) {
-            // ignored
+            // ignored — untrusted by default
         }
 
-        $remote = isset($_SERVER['REMOTE_ADDR']) && is_string($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';
-        return $remote !== '' ? $remote : null;
+        return false;
+    }
+
+    private function serverVar(string $name): string
+    {
+        try {
+            $app = Factory::getApplication();
+
+            if (is_object($app)) {
+                $input = method_exists($app, 'getInput') ? $app->getInput() : ($app->input ?? null);
+
+                if (is_object($input) && isset($input->server) && method_exists($input->server, 'getString')) {
+                    $value = $input->server->getString($name, '');
+
+                    if (is_string($value) && $value !== '') {
+                        return $value;
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            // ignored — fall through to $_SERVER
+        }
+
+        $fallback = $_SERVER[$name] ?? '';
+
+        return is_string($fallback) ? $fallback : '';
+    }
+
+    private function cleanIp(string $value): ?string
+    {
+        $ip = trim($value);
+
+        if ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+            return null;
+        }
+
+        return $ip;
     }
 
     /**
