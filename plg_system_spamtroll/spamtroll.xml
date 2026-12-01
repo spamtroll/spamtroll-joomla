@@ -7,7 +7,7 @@
     <license>GPL-2.0-or-later</license>
     <authorEmail>support@spamtroll.io</authorEmail>
     <authorUrl>https://spamtroll.io</authorUrl>
-    <version>0.1.1</version>
+    <version>0.1.2</version>
     <description>PLG_SYSTEM_SPAMTROLL_XML_DESCRIPTION</description>
     <namespace path="src">Joomla\Plugin\System\Spamtroll</namespace>
 
