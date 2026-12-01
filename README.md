@@ -15,7 +15,7 @@ request limits.
 
 - Joomla 4.4 or Joomla 5. Installation, provider/SDK boot and registration dispatch verified on Joomla 4.4.13 and 5.4.9 with PHP 8.2.34; Joomla 6 compatibility has not been verified.
 - PHP 8.2 or newer
-- A Spamtroll account and **platform API key** (sign up at [spamtroll.io](https://spamtroll.io), add a platform and copy its key); the service has separate plan limits.
+- A Joomla platform API key from the [Spamtroll setup wizard](https://spamtroll.io/dashboard/setup)
 
 ## Installation
 
@@ -27,7 +27,7 @@ request limits.
 2. In the Joomla administrator panel, open **System → Install → Extensions**.
 3. Drop the ZIP onto the *Upload Package File* tab.
 4. Open **System → Manage → Plugins**, search for *System - Spamtroll* and enable it.
-5. Open the plugin and paste your API key under the *Connection* tab.
+5. Open the plugin, paste the platform API key under **Connection**, and save. Choose the supported submission types under **Events**.
 
 ### Building the ZIP from source
 
@@ -54,11 +54,18 @@ submission are tracked in [PUBLICATION.md](PUBLICATION.md).
 | API URL | Defaults to `https://api.spamtroll.io/api/v1`. Override only for self-hosted deployments. |
 | Timeout | HTTP timeout for the API call (seconds, default `5`). |
 | Spam threshold | Normalised score (0.0–1.0) above which content is treated as spam. Default `0.70`. |
-| Suspicious threshold | Score above which content is sent to moderation. Default `0.40`. |
+| Suspicious threshold | Score above which content is logged as suspicious. Default `0.40`. |
 | Check user registrations | Toggle scanning of `onUserBeforeSave`, which covers every registration path. |
 | Check content | Toggle scanning of `onContentBeforeSave` (including article creation and edits). |
 | Action on blocked | Either `block` (reject the save) or `queue` (allow with a warning; no moderation queue). |
 | Log retention (days) | Older entries in `#__spamtroll_log` are pruned. `0` keeps everything. |
+
+## Verify the first scan
+
+With registration scanning enabled, register a benign test account through
+the public site and check the first scan in the Spamtroll dashboard. If
+registrations are closed, test an enabled content action through the normal
+Joomla interface. Choose an account and content action covered by the plugin.
 
 ## Fail-open behaviour
 
