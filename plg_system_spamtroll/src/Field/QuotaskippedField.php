@@ -57,7 +57,7 @@ class QuotaskippedField extends NoteField
         $html = '<div class="alert alert-warning" style="margin-bottom: 12px;">'
             . '<strong>' . htmlspecialchars($heading, ENT_QUOTES, 'UTF-8') . '</strong><br />'
             . htmlspecialchars($detail, ENT_QUOTES, 'UTF-8')
-            . ' <a href="https://spamtroll.io/dashboard/billing" target="_blank" rel="noopener" class="btn btn-sm btn-primary" style="margin-left: 8px;">'
+            . ' <a href="https://spamtroll.io/faq#limits" target="_blank" rel="noopener" class="btn btn-sm btn-primary" style="margin-left: 8px;">'
             . htmlspecialchars($cta, ENT_QUOTES, 'UTF-8')
             . ' →</a>'
             . '</div>';

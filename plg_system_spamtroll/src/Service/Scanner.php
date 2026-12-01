@@ -193,7 +193,7 @@ final class Scanner
     /**
      * Records a quota-exhausted scan in Joomla's params storage so the
      * plugin admin form can show "X messages skipped because you hit
-     * your daily quota — upgrade your plan". Storage shape: a single
+     * your scan quota — upgrade your plan". Storage shape: a single
      * #__extensions params entry mirroring the layout used by the
      * other plugins (per-day count map pruned to 30 days plus the
      * latest usage block from the API).

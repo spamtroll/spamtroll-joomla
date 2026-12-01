@@ -6,6 +6,11 @@ The plugin scans new user registrations and content saves that fire Joomla's
 setting displays a warning and allows saving. It does not create a moderation queue.
 Sending a contact form message is not covered merely because Joomla has a contact component.
 
+## Scan limits
+
+See [Limits and quotas](https://spamtroll.io/faq#limits) for current scan allowances, reset times and
+request limits.
+
 ## Requirements
 
 - Joomla 4.4 or Joomla 5. Installation, provider/SDK boot and registration dispatch verified on Joomla 4.4.13 and 5.4.9 with PHP 8.2.34; Joomla 6 compatibility has not been verified.
