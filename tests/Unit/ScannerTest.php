@@ -311,6 +311,11 @@ final class ScannerTest extends TestCase
                 throw new \RuntimeException('database is down');
             }
 
+            public function loadResult(): mixed
+            {
+                throw new \RuntimeException('database is down');
+            }
+
             public function getAffectedRows(): int
             {
                 throw new \RuntimeException('database is down');

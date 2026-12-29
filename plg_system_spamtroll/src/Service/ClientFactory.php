@@ -51,7 +51,7 @@ final class ClientFactory
             $timeout,
             self::SAVE_PATH_MAX_RETRIES,
             self::SAVE_PATH_RETRY_BASE_DELAY_MS,
-            'spamtroll-joomla/0.1.1',
+            'spamtroll-joomla/0.1.2',
             ClientConfig::DEFAULT_SCORE_DENOMINATOR,
         );
 

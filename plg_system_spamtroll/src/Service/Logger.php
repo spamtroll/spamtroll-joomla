@@ -18,6 +18,13 @@ final class Logger
 {
     private const TABLE = '#__spamtroll_log';
 
+    /**
+     * How far past the retention window the oldest row must be before a
+     * DELETE is issued, in seconds. It batches the pruning: however busy
+     * the site, expired rows cost at most about one DELETE per hour.
+     */
+    private const PRUNE_BATCH_SECONDS = 3600;
+
     private DatabaseInterface $db;
 
     public function __construct(DatabaseInterface $db)
@@ -62,6 +69,42 @@ final class Logger
             // Swallow — audit logging must never break the request.
             error_log('Spamtroll: failed to write scan log entry: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Runs {@see self::cleanup()} only when there is a batch worth deleting.
+     *
+     * The gate is the age of the oldest row, read from the `created` index,
+     * so it needs no stored state and no scheduler and works on a site with
+     * one scan a month just as on a busy one.
+     *
+     * @return int Number of rows pruned (or 0 when not due or on failure).
+     */
+    public function pruneIfDue(int $days): int
+    {
+        if ($days <= 0) {
+            return 0;
+        }
+
+        try {
+            $query = $this->db->getQuery(true)
+                ->select('MIN(' . $this->db->quoteName('created') . ')')
+                ->from($this->db->quoteName(self::TABLE));
+
+            $oldest = $this->db->setQuery($query)->loadResult();
+        } catch (Throwable $e) {
+            error_log('Spamtroll: failed to check log retention: ' . $e->getMessage());
+            return 0;
+        }
+
+        $due = gmdate('Y-m-d H:i:s', time() - ($days * 86400) - self::PRUNE_BATCH_SECONDS);
+
+        // `Y-m-d H:i:s` in UTC on both sides, so string order is time order.
+        if (!is_string($oldest) || $oldest >= $due) {
+            return 0;
+        }
+
+        return $this->cleanup($days);
     }
 
     /**

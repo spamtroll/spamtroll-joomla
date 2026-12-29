@@ -352,6 +352,8 @@ namespace Joomla\Database {
 
             public function execute(): bool;
 
+            public function loadResult(): mixed;
+
             public function getAffectedRows(): int;
         }
     }

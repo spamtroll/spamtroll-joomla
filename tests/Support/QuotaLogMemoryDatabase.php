@@ -36,6 +36,9 @@ final class QuotaLogMemoryDatabase implements DatabaseInterface
     /** @var callable|null Hook fired once, just before the next INSERT lands. */
     public $onBeforeInsert = null;
 
+    /** Makes every retention query (MIN lookup and DELETE) blow up. */
+    public bool $failRetention = false;
+
     private ?QueryStub $pending = null;
 
     public function getQuery(bool $new = false): QueryStub
@@ -78,7 +81,37 @@ final class QuotaLogMemoryDatabase implements DatabaseInterface
             $this->logRows[] = self::combineColumnsAndValues($query);
         }
 
+        if ($query instanceof QueryStub && $query->getVerb() === 'DELETE') {
+            if ($this->failRetention) {
+                throw new \RuntimeException('delete failed');
+            }
+            foreach ($query->getWhere() as $clause) {
+                if (preg_match("/`created`\\s*<\\s*'([^']*)'/", $clause, $matches) === 1) {
+                    $this->logRows = array_values(array_filter(
+                        $this->logRows,
+                        static fn (array $row): bool => strcmp($row['created'] ?? '', $matches[1]) >= 0
+                    ));
+                }
+            }
+        }
+
         return true;
+    }
+
+    /**
+     * Answers the retention lookup: the oldest `created` value, or null.
+     */
+    public function loadResult(): ?string
+    {
+        $this->pending = null;
+
+        if ($this->failRetention) {
+            throw new \RuntimeException('select failed');
+        }
+
+        $created = array_column($this->logRows, 'created');
+
+        return $created === [] ? null : min($created);
     }
 
     /**

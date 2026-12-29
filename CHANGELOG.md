@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **No submission was ever blocked on Joomla 4 and 5.** `JoomlaHttpClient` read the response status, body and headers with `property_exists()`, but `Joomla\Http\Response` is a PSR-7 response that exposes `code`, `body` and `headers` only through `__get()`. Every API response was therefore treated as status 0 with an empty body, the SDK reported a failure and the plugin failed open for every registration and article save. The adapter now uses `getStatusCode()`, `getBody()` and `getHeaders()` when available and keeps falling back to public properties on older response objects. The test stub now mirrors the real PSR-7 response, and a regression test covers the magic-getter shape.
+- **Log retention never ran.** `Log retention (days)` promised to prune `#__spamtroll_log` after 30 days, but nothing called the cleanup, so IP addresses, e-mail addresses and usernames were kept indefinitely. Expired rows are now deleted after a scan writes a log row (quota-skipped scans included), in batches once the oldest is an hour past the window; `0` still keeps everything, and a pruning failure never changes the verdict.
+- The API `User-Agent` reported version `0.1.1` while the plugin was `0.1.2`.
 
 ## [0.1.2] - 2026-12-01
 
