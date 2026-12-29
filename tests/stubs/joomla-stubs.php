@@ -165,52 +165,128 @@ namespace Joomla\CMS {
     }
 }
 
+namespace Joomla\Http {
+    if (!class_exists(Response::class, false)) {
+        /**
+         * Reproduction of `Joomla\Http\Response` (joomla/http 3.x on Joomla 4
+         * and 5): a PSR-7 response extending Laminas Diactoros that exposes
+         * the legacy `body`, `code` and `headers` properties only through
+         * `__get()`, NOT as real public properties. `property_exists()` is
+         * therefore false for all three.
+         *
+         * @property-read string $body
+         * @property-read int $code
+         * @property-read array<string, list<string>> $headers
+         */
+        class Response
+        {
+            /** @var array<string, list<string>> */
+            private array $headers;
+
+            private int $statusCode;
+
+            private string $body;
+
+            /**
+             * @param array<string, string|list<string>> $headers
+             */
+            public function __construct(string $body = '', int $status = 200, array $headers = [])
+            {
+                $this->body = $body;
+                $this->statusCode = $status;
+                $normalised = [];
+                foreach ($headers as $name => $value) {
+                    $normalised[$name] = array_values(array_map(
+                        static fn ($v): string => (string) $v,
+                        is_array($value) ? $value : [$value]
+                    ));
+                }
+                $this->headers = $normalised;
+            }
+
+            public function getStatusCode(): int
+            {
+                return $this->statusCode;
+            }
+
+            public function getBody(): \Stringable
+            {
+                $body = $this->body;
+
+                return new class ($body) implements \Stringable {
+                    public function __construct(private string $body)
+                    {
+                    }
+
+                    public function __toString(): string
+                    {
+                        return $this->body;
+                    }
+                };
+            }
+
+            /**
+             * @return array<string, list<string>>
+             */
+            public function getHeaders(): array
+            {
+                return $this->headers;
+            }
+
+            /**
+             * @return mixed
+             */
+            public function __get(string $name)
+            {
+                return match (strtolower($name)) {
+                    'body' => $this->body,
+                    'code' => $this->statusCode,
+                    'headers' => $this->headers,
+                    default => null,
+                };
+            }
+        }
+    }
+}
+
 namespace Joomla\CMS\Http {
     if (!class_exists(Http::class, false)) {
         class Http
         {
             /**
              * @param array<string, string> $headers
-             *
-             * @return object{code: int, body: string, headers: array<string, string>}
              */
             public function get(string $url, array $headers = [], int $timeout = 5): object
             {
                 unset($url, $headers, $timeout);
-                return (object) ['code' => 200, 'body' => '{}', 'headers' => []];
+                return new \Joomla\Http\Response('{}', 200);
             }
 
             /**
              * @param array<string, string> $headers
-             *
-             * @return object{code: int, body: string, headers: array<string, string>}
              */
             public function post(string $url, string $body, array $headers = [], int $timeout = 5): object
             {
                 unset($url, $body, $headers, $timeout);
-                return (object) ['code' => 200, 'body' => '{}', 'headers' => []];
+                return new \Joomla\Http\Response('{}', 200);
             }
 
             /**
              * @param array<string, string> $headers
-             *
-             * @return object{code: int, body: string, headers: array<string, string>}
              */
             public function put(string $url, string $body, array $headers = [], int $timeout = 5): object
             {
                 unset($url, $body, $headers, $timeout);
-                return (object) ['code' => 200, 'body' => '{}', 'headers' => []];
+                return new \Joomla\Http\Response('{}', 200);
             }
 
             /**
              * @param array<string, string> $headers
-             *
-             * @return object{code: int, body: string, headers: array<string, string>}
              */
             public function delete(string $url, array $headers = [], int $timeout = 5): object
             {
                 unset($url, $headers, $timeout);
-                return (object) ['code' => 200, 'body' => '{}', 'headers' => []];
+                return new \Joomla\Http\Response('{}', 200);
             }
         }
     }
@@ -275,6 +351,8 @@ namespace Joomla\Database {
             public function setQuery(mixed $query): mixed;
 
             public function execute(): bool;
+
+            public function loadResult(): mixed;
 
             public function getAffectedRows(): int;
         }

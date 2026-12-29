@@ -38,6 +38,33 @@ final class JoomlaHttpClientTest extends TestCase
         self::assertSame('https://api.example.com/scan/status', $http->lastCall[0] ?? null);
     }
 
+    public function testGetReadsPsr7ResponseWithMagicLegacyFields(): void
+    {
+        $http = new class () extends Http {
+            public function get(string $url, array $headers = [], int $timeout = 5): object
+            {
+                unset($url, $headers, $timeout);
+
+                return new \Joomla\Http\Response(
+                    '{"ok":true}',
+                    201,
+                    [
+                        'Content-Type' => ['application/json; charset=utf-8'],
+                        'X-Multi' => ['one', 'two'],
+                    ]
+                );
+            }
+        };
+
+        $client = new JoomlaHttpClient($http);
+        $response = $client->send('GET', 'https://api.example.com/scan/status', [], null, 5);
+
+        self::assertSame(201, $response->statusCode);
+        self::assertSame('{"ok":true}', $response->body);
+        self::assertSame('application/json; charset=utf-8', $response->headers['content-type']);
+        self::assertSame('one, two', $response->headers['x-multi']);
+    }
+
     public function testPostForwardsBody(): void
     {
         $http = new class () extends Http {

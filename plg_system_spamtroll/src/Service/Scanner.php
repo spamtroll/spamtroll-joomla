@@ -135,6 +135,7 @@ final class Scanner
             // content itself wasn't judged.
             if ($response->httpCode === 402) {
                 self::recordQuotaSkipped($response);
+                $this->safePrune();
                 return Decision::allow();
             }
 
@@ -177,6 +178,7 @@ final class Scanner
             $username,
             $decision->symbols,
         );
+        $this->safePrune();
 
         return $decision;
     }
@@ -210,6 +212,20 @@ final class Scanner
             );
         } catch (Throwable $e) {
             Log::add('Failed to record scan log entry: ' . $e->getMessage(), Log::WARNING, 'spamtroll');
+        }
+    }
+
+    /**
+     * Applies `log_retention_days` (default 30, 0 keeps everything) after a
+     * log write. Like {@see self::safeLog()}, it can never reach the caller.
+     */
+    private function safePrune(): void
+    {
+        try {
+            $days = $this->config['log_retention_days'] ?? 30;
+            $this->logger->pruneIfDue(is_numeric($days) ? (int) $days : 30);
+        } catch (Throwable $e) {
+            Log::add('Failed to prune the scan log: ' . $e->getMessage(), Log::WARNING, 'spamtroll');
         }
     }
 

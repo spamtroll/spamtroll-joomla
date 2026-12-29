@@ -90,8 +90,11 @@ remain personal data; choose retention and access controls accordingly. Scanned 
 and available registration metadata are transmitted to the configured API. See the
 service [privacy policy](https://spamtroll.io/privacy) and [terms](https://spamtroll.io/terms).
 
-The `Log retention (days)` setting drives the cleanup performed at the end of every
-request that touches the scanner.
+The `Log retention (days)` setting (default `30`, `0` keeps everything) is applied after
+a scan writes a log row, including quota-skipped scans. Expired rows are deleted in
+batches, once the oldest is at least an hour past the window. There is no scheduled task:
+a site that runs no scans, or whose scans all fail, keeps its old rows until the next
+logged scan.
 
 ## Development
 

@@ -46,6 +46,11 @@ final class InMemoryDatabase implements DatabaseInterface
         return true;
     }
 
+    public function loadResult(): ?string
+    {
+        return null;
+    }
+
     public function getAffectedRows(): int
     {
         return $this->affectedRows;

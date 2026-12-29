@@ -59,16 +59,9 @@ final class JoomlaHttpClient implements HttpClientInterface
             throw ConnectionException::fromMessage($message);
         }
 
-        $statusCode = is_object($response) && property_exists($response, 'code')
-            ? (int) ($response->code ?? 0)
-            : 0;
-        $rawBody = is_object($response) && property_exists($response, 'body')
-            ? (string) ($response->body ?? '')
-            : '';
-
-        $rawHeaders = is_object($response) && property_exists($response, 'headers') && is_array($response->headers)
-            ? $response->headers
-            : [];
+        $statusCode = is_object($response) ? $this->statusCode($response) : 0;
+        $rawBody = is_object($response) ? $this->body($response) : '';
+        $rawHeaders = is_object($response) ? $this->headers($response) : [];
 
         $normalised = [];
         foreach ($rawHeaders as $name => $value) {
@@ -85,5 +78,62 @@ final class JoomlaHttpClient implements HttpClientInterface
         }
 
         return new HttpResponse($statusCode, $rawBody, $normalised);
+    }
+
+    /**
+     * Joomla 4 and 5 return `Joomla\Http\Response`, a PSR-7 response that
+     * only exposes `code` through `__get()`; `property_exists()` is false.
+     * Older transports expose real public properties, so support both.
+     */
+    private function statusCode(object $response): int
+    {
+        if (method_exists($response, 'getStatusCode')) {
+            return (int) $response->getStatusCode();
+        }
+
+        if (property_exists($response, 'code')) {
+            return (int) ($response->code ?? 0);
+        }
+
+        return 0;
+    }
+
+    private function body(object $response): string
+    {
+        if (method_exists($response, 'getBody')) {
+            $body = $response->getBody();
+
+            if (is_scalar($body) || $body instanceof \Stringable) {
+                return (string) $body;
+            }
+
+            return '';
+        }
+
+        if (property_exists($response, 'body')) {
+            $body = $response->body;
+
+            return is_scalar($body) || $body instanceof \Stringable ? (string) $body : '';
+        }
+
+        return '';
+    }
+
+    /**
+     * @return array<mixed, mixed>
+     */
+    private function headers(object $response): array
+    {
+        if (method_exists($response, 'getHeaders')) {
+            $headers = $response->getHeaders();
+
+            return is_array($headers) ? $headers : [];
+        }
+
+        if (property_exists($response, 'headers') && is_array($response->headers)) {
+            return $response->headers;
+        }
+
+        return [];
     }
 }
