@@ -60,10 +60,12 @@ Suggested description:
 > System - Spamtroll connects Joomla registration and content-save events to the
 > Spamtroll spam detection API. It checks new user registrations and content
 > submitted through `onContentBeforeSave`, including article creation and edits.
-> Administrators configure normalized score thresholds, API timeout, event
-> toggles and local log retention. High scores can reject a save; warning mode
-> allows saving and shows a notice. Warning mode does not create a moderation
-> queue, and contact form messages require their own event integration.
+> The verdict of the Spamtroll API decides by default; local score thresholds
+> are an optional override. Administrators also configure API timeout, event
+> toggles and local log retention. A blocked verdict can reject a save; warning
+> mode allows saving and shows a notice. Warning mode does not create a
+> moderation queue, and contact form messages require their own event
+> integration.
 >
 > API failures, missing credentials and exhausted service quotas allow the save
 > to proceed. The plugin sends scanned content and available registration
