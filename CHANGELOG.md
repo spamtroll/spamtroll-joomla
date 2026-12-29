@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The API verdict now decides by default.** The plugin used to re-derive the verdict from the normalised score against local thresholds, which could disagree with the thresholds configured for the platform in the Spamtroll panel (for example blocking content the API marked `safe`, or letting through content the API marked `blocked`). By default the API `status` now maps directly: `blocked` applies **Action when blocked**, `suspicious` shows a warning and lets the save proceed, and `safe` lets the save proceed. The **Spam threshold** and **Suspicious threshold** fields are only used after enabling the new **Override thresholds** option (`override_thresholds`, off by default). Existing installations get the new default automatically after updating; enable **Override thresholds** to retain the old score-based behaviour. README, the option descriptions and the en-GB language file document the change.
+
 ### Fixed
 
+- **A 200 response without a verdict was logged as `safe` and reset the circuit breaker.** HTML from a proxy, an empty body or JSON with no `status` made the SDK fall back to `safe`, so the plugin wrote a `safe` audit row and counted the response as a success. Such a response is now treated as a skipped scan: fail-open, no audit row, no success recorded for the circuit breaker.
+- **HTTP 402 and 429 responses reset the circuit breaker.** Both were counted as successful scans before their status was checked, so a quota or rate-limit response cleared the failure streak. Neither resets the breaker now; only a response carrying an actual verdict does.
 - **No submission was ever blocked on Joomla 4 and 5.** `JoomlaHttpClient` read the response status, body and headers with `property_exists()`, but `Joomla\Http\Response` is a PSR-7 response that exposes `code`, `body` and `headers` only through `__get()`. Every API response was therefore treated as status 0 with an empty body, the SDK reported a failure and the plugin failed open for every registration and article save. The adapter now uses `getStatusCode()`, `getBody()` and `getHeaders()` when available and keeps falling back to public properties on older response objects. The test stub now mirrors the real PSR-7 response, and a regression test covers the magic-getter shape.
 - **Log retention never ran.** `Log retention (days)` promised to prune `#__spamtroll_log` after 30 days, but nothing called the cleanup, so IP addresses, e-mail addresses and usernames were kept indefinitely. Expired rows are now deleted after a scan writes a log row (quota-skipped scans included), in batches once the oldest is an hour past the window; `0` still keeps everything, and a pruning failure never changes the verdict.
 - The API `User-Agent` reported version `0.1.1` while the plugin was `0.1.2`.
