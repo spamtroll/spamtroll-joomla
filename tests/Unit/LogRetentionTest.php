@@ -123,7 +123,7 @@ final class LogRetentionTest extends TestCase
 
     private function verdict(): HttpResponse
     {
-        return new HttpResponse(200, '{"success":true,"data":{"spam_score":30,"symbols":[]}}');
+        return new HttpResponse(200, '{"success":true,"data":{"status":"blocked","spam_score":30,"symbols":[]}}');
     }
 
     /**

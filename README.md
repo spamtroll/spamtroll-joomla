@@ -53,12 +53,25 @@ submission are tracked in [PUBLICATION.md](PUBLICATION.md).
 | API key | Spamtroll platform API key. Required. |
 | API URL | Defaults to `https://api.spamtroll.io/api/v1`. Override only for self-hosted deployments. |
 | Timeout | HTTP timeout for the API call (seconds, default `5`). |
-| Spam threshold | Normalised score (0.0–1.0) above which content is treated as spam. Default `0.70`. |
-| Suspicious threshold | Score above which content is logged as suspicious. Default `0.40`. |
+| Override thresholds | Off by default: the plugin follows the API verdict. Enable to ignore the API verdict and classify the normalised score with the two thresholds below. Existing installations get the default API-verdict behaviour after updating. |
+| Spam threshold | Used only when Override thresholds is enabled. Normalised score (0.0–1.0) above which content is treated as spam. Default `0.70`. |
+| Suspicious threshold | Used only when Override thresholds is enabled. Score above which content is logged as suspicious. Default `0.40`. |
 | Check user registrations | Toggle scanning of `onUserBeforeSave`, which covers every registration path. |
 | Check content | Toggle scanning of `onContentBeforeSave` (including article creation and edits). |
-| Action on blocked | Either `block` (reject the save) or `queue` (allow with a warning; no moderation queue). |
+| Action on blocked | Applied when the API verdict is `blocked` (or the score override classifies content as spam): either `block` (reject the save) or `queue` (allow with a warning; no moderation queue). |
 | Log retention (days) | Older entries in `#__spamtroll_log` are pruned. `0` keeps everything. |
+
+### Verdict source
+
+By default the plugin follows the `status` returned by the API:
+
+- `blocked` → the **Action when blocked** setting (`block` rejects the save, `queue` allows it with a warning);
+- `suspicious` → a warning is shown and the save proceeds (MODERATE);
+- `safe` → the save proceeds.
+
+The **Spam threshold** and **Suspicious threshold** fields are only consulted when **Override thresholds**
+is enabled. Sites updated from an earlier release get the server-verdict default automatically; enable
+**Override thresholds** only if you want to retain the old score-based behaviour.
 
 ## Verify the first scan
 
@@ -74,9 +87,11 @@ API is unreachable**. Specifically:
 
 - Network errors (connection refused, DNS failure, timeout) → content is allowed through.
 - HTTP 5xx / 4xx responses → content is allowed through.
+- HTTP 402 (quota exhausted) and 429 (rate limited) → content is allowed through; neither resets the circuit breaker, and 402 is recorded only in the quota-skip log.
+- A 200 response without a verdict (HTML from a proxy, empty body, JSON with no `status`) is treated as a skipped scan: allowed through, not logged as `safe`, not audited, and it does not reset the circuit breaker.
 - Invalid JSON / unparseable responses → content is allowed through.
 - Missing / empty API key → content is allowed through (the plugin is effectively a no-op).
-- Only a successful API scan whose normalized score reaches the configured spam threshold can cancel a save, when the action is `block`.
+- Only a successful API scan whose verdict status is `blocked` can cancel a save, and only when the action is `block` (or, with Override thresholds enabled, when the normalised score reaches the configured spam threshold).
 
 Every fail-open path is logged through Joomla's `Log` facility under the `spamtroll`
 category so you can review what the API said in `administrator/logs/`.

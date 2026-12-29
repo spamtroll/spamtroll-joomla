@@ -18,6 +18,13 @@ use Throwable;
  * thresholds, network errors, malformed responses or unhandled exceptions —
  * MUST produce {@see Decision::allow()}. The Spamtroll integration policy
  * forbids blocking legitimate traffic when the API is unavailable.
+ *
+ * By default the API `status` decides (`blocked` / `suspicious` / `safe`).
+ * The local `spam_threshold` / `suspicious_threshold` cut-offs are only used
+ * when the `override_thresholds` option is enabled. A response without a
+ * verdict (for example a 200 carrying HTML or JSON with no `status`) is a
+ * skipped scan: fail-open, no audit row and no success recorded for the
+ * circuit breaker.
  */
 final class Scanner
 {
@@ -126,13 +133,10 @@ final class Scanner
             );
             $response = $client->checkSpam($request);
 
-            // The backend answered — whatever the verdict, this was not a
-            // transport failure.
-            $this->recordSuccess();
-
             // Quota exhausted — record locally for the admin panel and
             // let the message through. The user's plan ran out, the
-            // content itself wasn't judged.
+            // content itself wasn't judged. A billing response is not a
+            // successful scan and must not reset the circuit breaker.
             if ($response->httpCode === 402) {
                 self::recordQuotaSkipped($response);
                 $this->safePrune();
@@ -148,12 +152,37 @@ final class Scanner
                 return Decision::allow();
             }
 
+            // A 200 without a verdict (HTML from a proxy, an empty body, a
+            // payload with no `status`) is not a scan at all: fail open
+            // without auditing it as `safe` and without resetting the
+            // breaker. The SDK's getStatus() falls back to `safe` in that
+            // case, so the raw payload is checked first.
+            $status = $this->verdictStatus($response);
+            if ($status === null) {
+                Log::add(
+                    'API returned HTTP ' . $response->httpCode . ' without a scan verdict — allowing content through',
+                    Log::WARNING,
+                    'spamtroll'
+                );
+                return Decision::allow();
+            }
+
             $score = $response->getSpamScore();
-            $action = $this->determineAction($score);
-            $status = $this->determineStatus($score);
+
+            if ($this->usesThresholdOverride()) {
+                $action = $this->determineAction($score);
+                $status = $this->determineStatus($score);
+            } else {
+                $action = $this->actionForStatus($status);
+            }
+
             $symbols = $response->getSymbols();
 
             $decision = new Decision($action, $status, $score, $symbols);
+
+            // Only a response that actually classified the content counts
+            // as a success for the circuit breaker.
+            $this->recordSuccess();
         } catch (SpamtrollException $e) {
             $this->recordFailure();
             Log::add('SDK exception during scan: ' . $e->getMessage(), Log::WARNING, 'spamtroll');
@@ -247,6 +276,63 @@ final class Scanner
         if ($this->consecutiveFailures >= self::CIRCUIT_FAILURE_THRESHOLD) {
             $this->circuitOpenUntil = time() + self::CIRCUIT_COOLDOWN_SECONDS;
         }
+    }
+
+    private function usesThresholdOverride(): bool
+    {
+        return filter_var($this->config['override_thresholds'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /**
+     * The server verdict, or null when the response carried none.
+     *
+     * The SDK's getStatus() returns `safe` for any payload without a
+     * `status`, which is the right fail-open default but indistinguishable
+     * from a real safe verdict. Validate the raw payload first so a 200
+     * without a classification can be treated as a skipped scan instead.
+     */
+    private function verdictStatus(\Spamtroll\Sdk\Response\CheckSpamResponse $response): ?string
+    {
+        $data = $response->data;
+        $payload = $data;
+
+        if (($data['success'] ?? null) === true && isset($data['data']) && is_array($data['data'])) {
+            $payload = $data['data'];
+        } elseif (isset($data['data']) && is_array($data['data'])) {
+            $payload = $data['data'];
+        }
+
+        $rawStatus = $payload['status'] ?? null;
+        if (!is_string($rawStatus) || !$this->isKnownStatus($rawStatus)) {
+            return null;
+        }
+
+        $status = $response->getStatus();
+
+        return $this->isKnownStatus($status) ? $status : null;
+    }
+
+    private function isKnownStatus(string $status): bool
+    {
+        return in_array($status, [
+            Decision::STATUS_BLOCKED,
+            Decision::STATUS_SUSPICIOUS,
+            Decision::STATUS_SAFE,
+        ], true);
+    }
+
+    private function actionForStatus(string $status): string
+    {
+        if ($status === Decision::STATUS_BLOCKED) {
+            $action = (string) ($this->config['action_blocked'] ?? Decision::BLOCK);
+            return $action === 'queue' ? Decision::MODERATE : Decision::BLOCK;
+        }
+
+        if ($status === Decision::STATUS_SUSPICIOUS) {
+            return Decision::MODERATE;
+        }
+
+        return Decision::ALLOW;
     }
 
     private function determineAction(float $score): string
