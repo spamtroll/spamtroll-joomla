@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-30
+
 ### Changed
 
 - **The API verdict now decides by default.** The plugin used to re-derive the verdict from the normalised score against local thresholds, which could disagree with the thresholds configured for the platform in the Spamtroll panel (for example blocking content the API marked `safe`, or letting through content the API marked `blocked`). By default the API `status` now maps directly: `blocked` applies **Action when blocked**, `suspicious` shows a warning and lets the save proceed, and `safe` lets the save proceed. The **Spam threshold** and **Suspicious threshold** fields are only used after enabling the new **Override thresholds** option (`override_thresholds`, off by default). Existing installations get the new default automatically after updating; enable **Override thresholds** to retain the old score-based behaviour. README, the option descriptions and the en-GB language file document the change.
